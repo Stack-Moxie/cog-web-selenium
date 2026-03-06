@@ -7,7 +7,22 @@ import { ClientWrapper } from '../client/client-wrapper';
 const { DefaultAzureCredential } = require('@azure/identity');
 const { BlobServiceClient } = require('@azure/storage-blob');
 
-const server = new grpc.Server();
+// Force gRPC clients to reconnect every ~5 minutes so Docker Swarm IPVS round-robin
+// can redistribute workers across selenium cog replicas. Without this, HTTP/2 multiplexing
+// keeps all calls from a worker pinned to the same replica indefinitely (sticky connections).
+//
+// max_connection_age_grace_ms is set to max int32 (effectively infinite) so that
+// in-flight Selenium sessions are never force-closed mid-execution.
+// The GOAWAY is still sent at ~5 minutes (preventing new streams on the old connection),
+// but existing sessions complete naturally.
+//
+// Startup jitter (0–60s) staggers GOAWAY events across container instances to prevent
+// all workers from reconnecting simultaneously (thundering herd) after a deployment.
+const connectionAgeJitterMs = Math.floor(Math.random() * 60000);
+const server = new grpc.Server({
+  'grpc.max_connection_age_ms': 300000 + connectionAgeJitterMs,
+  'grpc.max_connection_age_grace_ms': 2147483647,
+});
 const port = process.env.PORT || 28866;
 const host = process.env.HOST || '0.0.0.0';
 const seleniumHubHost = process.env.SELENIUM_HUB_HOST || null;

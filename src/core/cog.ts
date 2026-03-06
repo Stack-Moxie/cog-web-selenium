@@ -180,6 +180,28 @@ export class Cog implements ICogServiceServer {
         call.end();
       }
     });
+
+    // Clean up the Selenium browser session if the gRPC connection drops unexpectedly
+    // (e.g. cog-mechanism restart or connection-age GOAWAY). Without these handlers,
+    // the browser session is never closed and accumulates on the Selenium hub.
+    const quitBrowserSafely = async (reason: string) => {
+      console.log(`>>>>> STREAM ${reason} - ending browser session`);
+      if (browser) {
+        try {
+          await browser.quit();
+          console.log('>>>>> BROWSER SESSION ENDED (disconnect cleanup)');
+        } catch (e) {
+          if (e instanceof NoSuchSessionError) {
+            console.log('Session not found during cleanup: ', e);
+          } else {
+            console.log('Error closing browser during cleanup: ', e);
+          }
+        }
+      }
+    };
+
+    call.on('close', () => quitBrowserSafely('CLOSED'));
+    call.on('error', (err: Error) => quitBrowserSafely(`ERROR: ${err.message}`));
   }
 
   async runStep(
